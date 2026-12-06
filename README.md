@@ -1,0 +1,86 @@
+# Portfolio Management
+
+A small desktop app (Windows, Mac or Linux) with two watchlists:
+
+- **Stocks tab**: add ticker symbols, click **Fetch stock data**. Shows price, change, change %, open, high, low, previous close, volume and trading day (from Alpha Vantage).
+- **Crypto tab**: add coin tickers (BTC, ETH, ...), click **Fetch crypto data**. Shows rank, name, price, 24h change, 24h high/low, 24h volume, market cap, all-time high and circulating supply (from CoinGecko).
+- **Shares / Quantity** and **Cost Basis** can be typed right into each table (cost basis = the total you paid, not per share). The app works out **Market Value**, **Day's Gain** (24h for crypto), **Gain/Loss** and **Gain %**, with a **Total** row and a summary line (total value, today's gain, total gain) above each table. The status bar shows your combined portfolio value and today's change. These are saved automatically.
+- **Import from file…** on each tab adds symbols from a brokerage CSV export: a Coinbase statement (Asset column) or a Schwab positions export (Symbol column). Cash rows, totals and USD are skipped, and symbols already in your list aren't duplicated.
+- **Export CSV** on each tab asks where to save the file.
+- A status bar along the bottom shows what each tab is doing right now (fetching, waiting, next auto-refresh) and the latest event. Click **Log** to see a timestamped history of recent activity.
+- **Text size**: A- / A+ at the top right (or Ctrl +, Ctrl -, Ctrl 0) scales the whole window: text, buttons and tables, and the window grows or shrinks to match (capped to fit your screen). The app also remembers the window size you leave it at.
+- Your symbol lists, holdings and API keys are remembered in `%APPDATA%\PortfolioManagement\portfolio_management_config.json` (your own Windows profile, not next to the program).
+
+## 1. Get the free API keys
+
+- Alpha Vantage (needed for stocks): https://www.alphavantage.co/support/#api-key
+  Free keys allow 25 requests a day and 5 a minute. Each stock symbol uses one request, and the app waits about 13 seconds between symbols to stay under the limit.
+- CoinGecko Demo key (needed for crypto): https://www.coingecko.com/en/api/pricing
+  Pick the free Demo plan, then copy the key from your CoinGecko developer dashboard.
+
+## 2. Install Rust (one time)
+
+- **Windows**: download and run `rustup-init.exe` from https://rustup.rs. If it asks you to install the Visual Studio C++ Build Tools, accept that (it's required).
+- **Mac / Linux**: run `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`.
+
+Close and reopen your terminal afterwards.
+
+## 3. Build and run
+
+Open a terminal in this folder (the one with `Cargo.toml`) and run:
+
+```
+cargo run --release
+```
+
+The first build downloads the libraries and takes a few minutes. After that the program is at:
+
+- Windows: `target\release\portfolio-management.exe`
+- Mac/Linux: `target/release/portfolio-management`
+
+You can copy that one file anywhere (for example, your Desktop) and double-click it.
+
+## 4. First use
+
+1. The app opens on **Settings**. Paste your keys and click **Save settings**.
+2. Go to **Stocks**, add symbols and click **Fetch stock data**.
+3. Go to **Crypto**, add symbols and click **Fetch crypto data**.
+
+## Notes
+
+- If a symbol shows "Symbol not found", check the ticker. For crypto, the app picks the highest-ranked coin with that ticker when several share it.
+- If stocks stop with an Alpha Vantage message, you've hit the free daily limit. It resets the next day.
+- Free stock data may be delayed and isn't meant for trading decisions.
+
+## Project layout
+
+- `src/main.rs`: the window, tabs, buttons and tables
+- `src/api.rs`: the calls to Alpha Vantage and CoinGecko, and number formatting
+- `src/config.rs`: saving and loading your lists and keys
+
+## Sharing the app with someone else
+
+1. Build it: `cargo build --release`
+2. Send them **only** `target\release\portfolio-management.exe`. Zip it first if your email blocks .exe files. That one file is the whole program, with nothing to install.
+3. They double-click it, open **Settings**, and paste **their own** free API keys.
+
+Your keys, lists and holdings stay on your computer in `%APPDATA%\PortfolioManagement` and are never inside the .exe.
+
+**"Windows protected your PC" warning:** Windows shows this for any new program that isn't code-signed (signing costs money every year). They click **More info**, then **Run anyway**, once.
+
+**Mac or Linux friends:** a Windows .exe won't run there. They'd install Rust and run `cargo build --release` from this folder on their own machine.
+
+## Name, version and copyright
+
+- The window title and the notice on the Settings tab come from `APP_NAME`, `COPYRIGHT_OWNER` and `COPYRIGHT_YEAR` near the top of `src/main.rs`. The owner is set in `COPYRIGHT_OWNER` (V-tech Software LLC).
+- The version shown on the Settings tab comes from `version` in `Cargo.toml`.
+- The built file is `portfolio-management.exe`. You can rename the file to `Portfolio Management.exe` before sharing it; the name of the file doesn't matter to Windows.
+- `LICENSE.txt` states the terms people may use the program under. Send it along with the .exe.
+
+## Icon
+
+- `assets/icon.ico` is the icon of the .exe file (File Explorer, Desktop shortcuts). `build.rs` builds it into the .exe, together with the company name, product name and copyright shown in right-click > Properties > Details.
+- `assets/icon.png` is the icon shown in the title bar and taskbar while the app runs.
+- `assets/logo.png` is the V-tech Software logo in the About box on the Settings tab (the same file Copy/Backup Manager uses).
+- To use your own logo, replace both files (a square image, 256 x 256 pixels works best) and rebuild.
+- If Windows Explorer still shows the old icon after a rebuild, that's its icon cache; renaming or moving the .exe makes it refresh.

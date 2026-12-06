@@ -1,0 +1,19 @@
+Portfolio Management
+Copyright (c) 2026 V-tech Software LLC. All rights reserved.
+
+This software is proprietary. You are granted a personal, non-transferable,
+non-exclusive permission to install and run this program for your own use.
+
+You may NOT, without prior written permission from the copyright owner:
+  - copy, share, sell, rent, or redistribute this program;
+  - modify, decompile, disassemble, or reverse engineer it, except where
+    applicable law expressly permits this despite this restriction;
+  - remove or change any copyright notice in it.
+
+Market data is provided by third-party services (Alpha Vantage, CoinGecko)
+under their own terms. Data may be delayed or inaccurate and is not
+investment advice.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT
+SHALL THE COPYRIGHT OWNER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
+ARISING FROM THE USE OF THIS SOFTWARE.

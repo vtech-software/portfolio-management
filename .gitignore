@@ -1,0 +1,15 @@
+# Build output (rebuilt by cargo; never upload)
+/target/
+**/target/
+*.pdb
+
+# Private data that should never be uploaded
+*.csv
+.env
+*_config.json
+
+# Editor / OS clutter
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

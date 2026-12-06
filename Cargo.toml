@@ -1,0 +1,22 @@
+[package]
+name = "portfolio-management"
+version = "0.1.0"
+edition = "2021"
+description = "Portfolio Management: stock and crypto watchlists with holdings and gain/loss"
+license-file = "LICENSE.txt"
+publish = false
+
+[dependencies]
+eframe = "0.31"                                   # GUI window + widgets (egui)
+ureq = { version = "2.12", features = ["json"] }  # simple blocking HTTP client
+serde = { version = "1", features = ["derive"] }  # save/load settings
+serde_json = "1"                                  # parse API replies
+chrono = { version = "0.4", default-features = false, features = ["clock"] }  # local time for the activity log
+rfd = "0.15"                                      # native "open file" dialog
+
+[build-dependencies]
+winresource = "0.1"                               # puts the icon and file details into the .exe
+
+[profile.release]
+opt-level = 3
+strip = true
