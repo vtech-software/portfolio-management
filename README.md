@@ -52,11 +52,45 @@ You can copy that one file anywhere (for example, your Desktop) and double-click
 - If stocks stop with an Alpha Vantage message, you've hit the free daily limit. It resets the next day.
 - Free stock data may be delayed and isn't meant for trading decisions.
 
+## Personal Finance workbook link (optional)
+
+Portfolio Management can send your holdings and prices to the V-tech **Personal Finance** workbook
+(a GridCraft spreadsheet). It is **off** unless you turn it on, so people you share the app with see no change.
+
+1. **Settings** tab → **Personal Finance workbook (optional)** → check
+   **Send snapshots to my Personal Finance workbook**.
+2. **Browse…** to your workbook (e.g. `Personal-Finance-2027.xlsx`).
+3. The GridCraft tool defaults to `C:\Program Files\ArtCraft\GridCraft\gridcraft-cli.exe`;
+   use **Browse…** only if GridCraft is installed elsewhere.
+4. Leave **Sheet password** empty unless you changed the workbook's password.
+5. Click **Check link**. It should say *Link OK*.
+6. In the workbook, set **Settings → Price source** to **Portfolio Management**.
+
+To send: fetch prices, then click **Send snapshot to workbook** on the Stocks or Crypto tab.
+The app picks the right way automatically:
+
+- **Workbook open in GridCraft** (GridCraft started with `gridcraft.exe --control 7979`, e.g. the
+  "GridCraft (Claude)" shortcut): the workbook is updated right there in its window and then saved.
+  You don't have to close it. If it has unsaved changes, the confirmation says so (saving keeps them).
+- **Otherwise**: the file itself is updated, so **close the workbook in GridCraft first**.
+  (If GridCraft uses a different control port, set it under Settings → GridCraft control port.)
+
+Each send:
+
+- copies the workbook to a `Backups` folder next to it first (the 10 newest backups are kept),
+- rewrites the workbook's **Quotes** sheet with every holding that has a price and a quantity,
+- adds one row to **SnapHistory** (totals) and one row per holding to **SnapDetail**.
+
+Results appear under the buttons and in the **Log**. The workbook layout this version writes is
+*Layout Version 1* (see `templates\Personal-Finance\Docs\Workbook-Link-Spec.md`); if the workbook
+reports a different version, nothing is changed.
+
 ## Project layout
 
 - `src/main.rs`: the window, tabs, buttons and tables
 - `src/api.rs`: the calls to Alpha Vantage and CoinGecko, and number formatting
 - `src/config.rs`: saving and loading your lists and keys
+- `src/finance_link.rs`: the optional Personal Finance workbook link (snapshots via GridCraft)
 
 ## Sharing the app with someone else
 

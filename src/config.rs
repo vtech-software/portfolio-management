@@ -30,6 +30,16 @@ pub struct Config {
     /// Last window size in screen pixels at 100% (0 = use the default size).
     pub window_w: f32,
     pub window_h: f32,
+    /// Optional link to the V-tech Personal Finance workbook (off unless the user turns it on).
+    pub finance_link_enabled: bool,
+    /// Full path of the Personal Finance .xlsx workbook.
+    pub finance_workbook: String,
+    /// Full path of gridcraft-cli.exe (empty = the default install location).
+    pub gridcraft_cli: String,
+    /// Sheet-protection password of the workbook (empty = the template's default).
+    pub finance_password: String,
+    /// GridCraft's control port, used to update the workbook while it's open (0 = 7979).
+    pub gridcraft_port: u16,
 }
 
 const FILE_NAME: &str = "portfolio_management_config.json";

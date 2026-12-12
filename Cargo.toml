@@ -1,6 +1,6 @@
 [package]
 name = "portfolio-management"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 description = "Portfolio Management: stock and crypto watchlists with holdings and gain/loss"
 license-file = "LICENSE.txt"

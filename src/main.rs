@@ -3,6 +3,7 @@
 
 mod api;
 mod config;
+mod finance_link;
 mod import;
 
 use api::{CryptoRow, StockError, StockRow};
@@ -38,6 +39,10 @@ enum Msg {
     /// Final status, and whether the API limit was hit.
     StockDone(String, bool),
     CryptoDone(Result<(Vec<CryptoRow>, Vec<String>), String>),
+    /// Result of "Send snapshot to workbook".
+    LinkSent(Result<String, String>),
+    /// Result of "Check link".
+    LinkChecked(Result<String, String>),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -75,6 +80,13 @@ struct App {
     seen_stock: String,
     seen_crypto: String,
     seen_settings: String,
+    /// Personal Finance workbook link: busy sending/checking, and the latest result.
+    link_busy: bool,
+    link_status: String,
+    seen_link: String,
+    /// When stock / crypto prices were last fetched (spreadsheet date number).
+    stock_fetched_at: Option<f64>,
+    crypto_fetched_at: Option<f64>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -136,6 +148,11 @@ impl App {
             seen_stock: String::new(),
             seen_crypto: String::new(),
             seen_settings: String::new(),
+            link_busy: false,
+            link_status: String::new(),
+            seen_link: String::new(),
+            stock_fetched_at: None,
+            crypto_fetched_at: None,
             tx,
             rx,
         }
@@ -154,6 +171,8 @@ impl App {
                 Msg::StockRow(r) => {
                     if let Some(e) = &r.error {
                         self.push_log(format!("Stocks: {} failed ({e})", r.symbol));
+                    } else {
+                        self.stock_fetched_at = Some(finance_link::now_serial());
                     }
                     // Replace the old row for this symbol so the table doesn't blank out.
                     match self.stock_rows.iter_mut().find(|x| x.symbol == r.symbol) {
@@ -183,10 +202,18 @@ impl App {
                     };
                     self.crypto_rows = rows;
                     self.crypto_busy = false;
+                    self.crypto_fetched_at = Some(finance_link::now_serial());
                 }
                 Msg::CryptoDone(Err(e)) => {
                     self.crypto_status = format!("Error: {e}");
                     self.crypto_busy = false;
+                }
+                Msg::LinkSent(r) | Msg::LinkChecked(r) => {
+                    self.link_busy = false;
+                    self.link_status = match r {
+                        Ok(s) => s,
+                        Err(e) => format!("Error: {e}"),
+                    };
                 }
             }
         }
@@ -310,12 +337,386 @@ impl App {
                 self.push_log(m);
             }
         }
+        if self.link_status != self.seen_link {
+            self.seen_link = self.link_status.clone();
+            if !self.seen_link.is_empty() {
+                let m = format!("Workbook: {}", self.seen_link);
+                self.push_log(m);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Personal Finance workbook
+
+    fn link_target(&self) -> finance_link::Target {
+        finance_link::Target::new(
+            &self.cfg.gridcraft_cli,
+            &self.cfg.finance_workbook,
+            &self.cfg.finance_password,
+            self.cfg.gridcraft_port,
+        )
+    }
+
+    /// Holdings with a price and a quantity, ready for the workbook.
+    /// Also returns the symbols that were skipped because they have no price yet.
+    fn build_snapshot(&self) -> (finance_link::Snapshot, Vec<String>) {
+        let taken = finance_link::now_serial();
+        let mut rows = Vec::new();
+        let mut skipped = Vec::new();
+        for sym in &self.cfg.stocks {
+            let h = self
+                .cfg
+                .stock_holdings
+                .get(sym)
+                .copied()
+                .unwrap_or_default();
+            if h.shares <= 0.0 {
+                continue; // on the watchlist only, not a holding
+            }
+            let row = self
+                .stock_rows
+                .iter()
+                .find(|r| &r.symbol == sym && r.error.is_none());
+            match row.and_then(|r| r.price_num.map(|p| (r, p))) {
+                Some((r, price)) => {
+                    let day_pct = r.change_num.and_then(|c| {
+                        let prev = price - c;
+                        (prev > 0.0).then(|| c / prev)
+                    });
+                    rows.push(finance_link::SnapRow {
+                        kind: "Stock",
+                        symbol: sym.clone(),
+                        name: String::new(),
+                        qty: h.shares,
+                        cost: h.cost_basis,
+                        price,
+                        day_pct,
+                        as_of: self.stock_fetched_at.unwrap_or(taken),
+                    });
+                }
+                None => skipped.push(sym.clone()),
+            }
+        }
+        for sym in &self.cfg.crypto {
+            let h = self
+                .cfg
+                .crypto_holdings
+                .get(sym)
+                .copied()
+                .unwrap_or_default();
+            if h.shares <= 0.0 {
+                continue;
+            }
+            let row = self
+                .crypto_rows
+                .iter()
+                .find(|r| r.symbol.eq_ignore_ascii_case(sym));
+            match row.and_then(|r| r.price.map(|p| (r, p))) {
+                Some((r, price)) => rows.push(finance_link::SnapRow {
+                    kind: "Crypto",
+                    symbol: sym.clone(),
+                    name: r.name.clone(),
+                    qty: h.shares,
+                    cost: h.cost_basis,
+                    price,
+                    day_pct: r.change_24h_pct.map(|p| p / 100.0),
+                    as_of: self.crypto_fetched_at.unwrap_or(taken),
+                }),
+                None => skipped.push(sym.clone()),
+            }
+        }
+        (finance_link::Snapshot { taken, rows }, skipped)
+    }
+
+    fn start_send(&mut self, ctx: egui::Context) {
+        let (snap, skipped) = self.build_snapshot();
+        if snap.rows.is_empty() {
+            self.link_status = "Nothing to send yet: fetch prices and enter Shares/Quantity for \
+                                at least one holding."
+                .into();
+            return;
+        }
+        let target = self.link_target();
+        let name = target.file_name();
+        // Is the workbook open in a GridCraft window we can reach? (Instant when it isn't.)
+        let mode = finance_link::detect(&target);
+        let n = snap.rows.len();
+        let mut text = match mode {
+            finance_link::Mode::Live { dirty, .. } => {
+                let mut t = format!(
+                    "Send {n} holding(s) to {name}?\n\n{name} is open in GridCraft, so it will be \
+                     updated right there and then saved."
+                );
+                if dirty {
+                    t.push_str(&format!(
+                        "\n\nNote: {name} has unsaved changes in GridCraft. Saving will keep \
+                         those changes too."
+                    ));
+                }
+                t.push_str(
+                    "\n\nA backup of the last saved copy goes in the Backups folder next to the \
+                     workbook first.",
+                );
+                t
+            }
+            finance_link::Mode::File => format!(
+                "Send {n} holding(s) to {name}?\n\nMake sure {name} is CLOSED in GridCraft first. \
+                 If it's open, close it (or your next save in GridCraft would overwrite the \
+                 snapshot).\n\nTip: if you start GridCraft with its control shortcut \
+                 (gridcraft.exe --control {}), the workbook can stay open and is updated live.\n\n\
+                 A backup copy is saved in the Backups folder next to the workbook first.",
+                target.port
+            ),
+        };
+        if !skipped.is_empty() {
+            text.push_str(&format!(
+                "\n\nNot included (no price fetched yet): {}",
+                skipped.join(", ")
+            ));
+        }
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title("Send snapshot to workbook")
+            .set_description(text)
+            .set_buttons(rfd::MessageButtons::OkCancel)
+            .show();
+        if answer != rfd::MessageDialogResult::Ok {
+            self.link_status = "Snapshot cancelled.".into();
+            return;
+        }
+        self.link_busy = true;
+        self.link_status = match mode {
+            finance_link::Mode::Live { .. } => "Updating the workbook in GridCraft…".into(),
+            finance_link::Mode::File => "Sending snapshot to the workbook…".into(),
+        };
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let r = finance_link::send(&target, &snap, mode);
+            let _ = tx.send(Msg::LinkSent(r));
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_check(&mut self, ctx: egui::Context) {
+        self.link_busy = true;
+        self.link_status = "Checking the link…".into();
+        let target = self.link_target();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let r = finance_link::check(&target);
+            let _ = tx.send(Msg::LinkChecked(r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The "Send snapshot to workbook" button (only shown when the link is turned on).
+    fn send_button(&mut self, ui: &mut egui::Ui) {
+        if !self.cfg.finance_link_enabled {
+            return;
+        }
+        let can = !self.link_busy
+            && !self.stock_busy
+            && !self.crypto_busy
+            && !self.cfg.finance_workbook.trim().is_empty();
+        let hover = if self.cfg.finance_workbook.trim().is_empty() {
+            "Choose your Personal Finance workbook on the Settings tab first"
+        } else if self.stock_busy || self.crypto_busy {
+            "Wait for the price fetch to finish"
+        } else {
+            "Write current prices and holdings into your Personal Finance workbook \
+             (close it in GridCraft first)"
+        };
+        if ui
+            .add_enabled(can, egui::Button::new("Send snapshot to workbook"))
+            .on_hover_text(hover)
+            .on_disabled_hover_text(hover)
+            .clicked()
+        {
+            self.start_send(ui.ctx().clone());
+        }
+        if self.link_busy {
+            ui.spinner();
+        }
+    }
+
+    /// The latest workbook result, under the buttons on the Stocks / Crypto tabs.
+    fn link_status_line(&self, ui: &mut egui::Ui) {
+        if self.cfg.finance_link_enabled && !self.link_status.is_empty() {
+            let color = if self.link_status.starts_with("Error") {
+                RED
+            } else {
+                ui.visuals().text_color()
+            };
+            ui.colored_label(color, format!("Workbook: {}", self.link_status));
+        }
+    }
+
+    /// "Personal Finance workbook" section on the Settings tab.
+    fn finance_link_settings(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::group(ui.style())
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width().min(760.0));
+                ui.label(
+                    egui::RichText::new("Personal Finance workbook (optional)")
+                        .strong()
+                        .size(16.0),
+                );
+                ui.label(
+                    "Sends your holdings and prices to the V-tech Personal Finance workbook \
+                     (a GridCraft spreadsheet), so its Stocks, Crypto, Cockpit and Net Worth \
+                     sheets stay up to date. Leave this off if you don't use that workbook.",
+                );
+                ui.add_space(6.0);
+                let mut changed = ui
+                    .checkbox(
+                        &mut self.cfg.finance_link_enabled,
+                        "Send snapshots to my Personal Finance workbook",
+                    )
+                    .changed();
+                if self.cfg.finance_link_enabled {
+                    ui.add_space(6.0);
+                    egui::Grid::new("finance_link_grid")
+                        .num_columns(3)
+                        .spacing([10.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label("Workbook file:");
+                            let shown = if self.cfg.finance_workbook.is_empty() {
+                                "(not chosen yet)".to_string()
+                            } else {
+                                self.cfg.finance_workbook.clone()
+                            };
+                            ui.add(egui::Label::new(shown).truncate());
+                            if ui.button("Browse…").clicked() {
+                                if let Some(p) = rfd::FileDialog::new()
+                                    .set_title("Choose your Personal Finance workbook")
+                                    .add_filter("Excel workbook", &["xlsx"])
+                                    .pick_file()
+                                {
+                                    self.cfg.finance_workbook = p.display().to_string();
+                                    changed = true;
+                                }
+                            }
+                            ui.end_row();
+
+                            ui.label("GridCraft tool:");
+                            let cli = if self.cfg.gridcraft_cli.is_empty() {
+                                format!("{} (default)", finance_link::DEFAULT_CLI)
+                            } else {
+                                self.cfg.gridcraft_cli.clone()
+                            };
+                            ui.add(egui::Label::new(cli).truncate());
+                            ui.horizontal(|ui| {
+                                if ui.button("Browse…").clicked() {
+                                    if let Some(p) = rfd::FileDialog::new()
+                                        .set_title("Find gridcraft-cli.exe")
+                                        .add_filter("Program", &["exe"])
+                                        .pick_file()
+                                    {
+                                        self.cfg.gridcraft_cli = p.display().to_string();
+                                        changed = true;
+                                    }
+                                }
+                                if !self.cfg.gridcraft_cli.is_empty()
+                                    && ui
+                                        .small_button("Default")
+                                        .on_hover_text("Use the standard GridCraft install location")
+                                        .clicked()
+                                {
+                                    self.cfg.gridcraft_cli.clear();
+                                    changed = true;
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label("Sheet password:");
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.cfg.finance_password)
+                                        .password(true)
+                                        .hint_text("template default")
+                                        .desired_width(220.0),
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            ui.label(
+                                egui::RichText::new("Leave empty unless you changed it").weak(),
+                            );
+                            ui.end_row();
+
+                            ui.label("GridCraft control port:");
+                            let mut port = if self.cfg.gridcraft_port == 0 {
+                                finance_link::DEFAULT_PORT
+                            } else {
+                                self.cfg.gridcraft_port
+                            };
+                            if ui
+                                .add(egui::DragValue::new(&mut port).range(1024..=65535))
+                                .changed()
+                            {
+                                self.cfg.gridcraft_port =
+                                    if port == finance_link::DEFAULT_PORT { 0 } else { port };
+                                changed = true;
+                            }
+                            ui.label(
+                                egui::RichText::new(
+                                    "Matches gridcraft.exe --control <port> (lets the workbook stay open)",
+                                )
+                                .weak(),
+                            );
+                            ui.end_row();
+                        });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!self.link_busy, egui::Button::new("Check link"))
+                            .on_hover_text("Confirm GridCraft and the workbook are ready")
+                            .clicked()
+                        {
+                            self.start_check(ui.ctx().clone());
+                        }
+                        if self.link_busy {
+                            ui.spinner();
+                        }
+                    });
+                    if !self.link_status.is_empty() {
+                        let color = if self.link_status.starts_with("Error") {
+                            RED
+                        } else {
+                            ui.visuals().text_color()
+                        };
+                        ui.colored_label(color, self.link_status.as_str());
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "How it works: fetch prices, then click \"Send snapshot to workbook\" on \
+                             the Stocks or Crypto tab. If the workbook is open in GridCraft (started \
+                             with gridcraft.exe --control 7979), it's updated right there and saved. \
+                             Otherwise the file itself is updated, so close it in GridCraft first. \
+                             Each send refreshes the workbook's Quotes sheet and adds a history row. \
+                             A dated backup is made in a Backups folder next to the workbook first \
+                             (the 10 newest are kept). In the workbook, set Settings > Price source \
+                             to \"Portfolio Management\".",
+                        )
+                        .weak(),
+                    );
+                }
+                if changed {
+                    self.settings_status = match self.cfg.save() {
+                        Ok(()) => "Workbook link settings saved.".into(),
+                        Err(e) => format!("Could not save: {e}"),
+                    };
+                }
+            });
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(3.0);
         ui.horizontal(|ui| {
-            if self.stock_busy || self.crypto_busy {
+            if self.stock_busy || self.crypto_busy || self.link_busy {
                 ui.spinner();
             }
             ui.label(egui::RichText::new("Stocks:").strong());
@@ -634,9 +1035,11 @@ impl App {
             if self.stock_busy {
                 ui.spinner();
             }
+            self.send_button(ui);
         });
         self.stock_refresh_ui(ui);
         ui.label(self.stock_status.as_str());
+        self.link_status_line(ui);
         ui.separator();
 
         ui.label(
@@ -783,9 +1186,11 @@ impl App {
             if self.crypto_busy {
                 ui.spinner();
             }
+            self.send_button(ui);
         });
         self.crypto_refresh_ui(ui);
         ui.label(self.crypto_status.as_str());
+        self.link_status_line(ui);
         ui.separator();
 
         ui.label(
@@ -1070,6 +1475,8 @@ impl App {
             !self.cfg.alpha_vantage_key.trim().is_empty(),
             !self.cfg.coingecko_key.trim().is_empty(),
         );
+        ui.add_space(12.0);
+        self.finance_link_settings(ui);
         ui.add_space(12.0);
         ui.label(
             "Text size: use A- / A+ at the top right, or Ctrl + and Ctrl - (Ctrl 0 resets). \
