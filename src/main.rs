@@ -39,8 +39,8 @@ enum Msg {
     /// Final status, and whether the API limit was hit.
     StockDone(String, bool),
     CryptoDone(Result<(Vec<CryptoRow>, Vec<String>), String>),
-    /// Result of "Send snapshot to workbook".
-    LinkSent(Result<String, String>),
+    /// Result of "Send snapshot to workbook", and whether to close the app now.
+    LinkSent(Result<String, String>, bool),
     /// Result of "Check link".
     LinkChecked(Result<String, String>),
 }
@@ -84,6 +84,8 @@ struct App {
     link_busy: bool,
     link_status: String,
     seen_link: String,
+    /// Set after a successful send when the app should close (workbook opened in GridCraft).
+    close_requested: bool,
     /// When stock / crypto prices were last fetched (spreadsheet date number).
     stock_fetched_at: Option<f64>,
     crypto_fetched_at: Option<f64>,
@@ -151,6 +153,7 @@ impl App {
             link_busy: false,
             link_status: String::new(),
             seen_link: String::new(),
+            close_requested: false,
             stock_fetched_at: None,
             crypto_fetched_at: None,
             tx,
@@ -208,7 +211,17 @@ impl App {
                     self.crypto_status = format!("Error: {e}");
                     self.crypto_busy = false;
                 }
-                Msg::LinkSent(r) | Msg::LinkChecked(r) => {
+                Msg::LinkSent(r, close) => {
+                    self.link_busy = false;
+                    self.link_status = match r {
+                        Ok(s) => s,
+                        Err(e) => format!("Error: {e}"),
+                    };
+                    if close {
+                        self.close_requested = true;
+                    }
+                }
+                Msg::LinkChecked(r) => {
                     self.link_busy = false;
                     self.link_status = match r {
                         Ok(s) => s,
@@ -468,6 +481,11 @@ impl App {
                 target.port
             ),
         };
+        if !self.cfg.finance_stay_open {
+            text.push_str(
+                "\n\nAfterwards, the workbook opens in GridCraft and Portfolio Management closes.",
+            );
+        }
         if !skipped.is_empty() {
             text.push_str(&format!(
                 "\n\nNot included (no price fetched yet): {}",
@@ -490,9 +508,22 @@ impl App {
             finance_link::Mode::File => "Sending snapshot to the workbook…".into(),
         };
         let tx = self.tx.clone();
+        let open_after = !self.cfg.finance_stay_open;
         thread::spawn(move || {
-            let r = finance_link::send(&target, &snap, mode);
-            let _ = tx.send(Msg::LinkSent(r));
+            let mut r = finance_link::send(&target, &snap, mode);
+            let mut close = false;
+            if open_after {
+                if let Ok(done) = &r {
+                    r = Ok(match finance_link::open_in_gridcraft(&target, mode) {
+                        Ok(m) => {
+                            close = true;
+                            format!("{done} {m}")
+                        }
+                        Err(e) => format!("{done} (Couldn't open the workbook: {e})"),
+                    });
+                }
+            }
+            let _ = tx.send(Msg::LinkSent(r, close));
             ctx.request_repaint();
         });
     }
@@ -688,6 +719,19 @@ impl App {
                             ui.visuals().text_color()
                         };
                         ui.colored_label(color, self.link_status.as_str());
+                    }
+                    ui.add_space(6.0);
+                    let mut open_after = !self.cfg.finance_stay_open;
+                    if ui
+                        .checkbox(
+                            &mut open_after,
+                            "After a successful send, open the workbook in GridCraft and close \
+                             Portfolio Management",
+                        )
+                        .changed()
+                    {
+                        self.cfg.finance_stay_open = !open_after;
+                        changed = true;
                     }
                     ui.add_space(4.0);
                     ui.label(
@@ -1537,6 +1581,13 @@ impl eframe::App for App {
         self.drain_messages();
         self.auto_refresh(ctx);
         self.track_status();
+        if self.close_requested {
+            // Snapshot sent and the workbook is opening in GridCraft: close normally
+            // (same as clicking X, so settings and window size are saved).
+            self.close_requested = false;
+            self.save();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.sync_zoom(ctx);
         // Wake up once a second so countdowns tick and timers fire.
         ctx.request_repaint_after(Duration::from_secs(1));

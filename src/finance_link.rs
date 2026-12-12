@@ -357,6 +357,38 @@ fn send_live(t: &Target, snap: &Snapshot, doc: u64) -> Result<String, String> {
     ))
 }
 
+/// After a successful send: show the workbook in GridCraft.
+/// - Already open (live): bring that workbook forward.
+/// - GridCraft running with its control port: ask it to open the file.
+/// - Otherwise: start GridCraft with the workbook and the control port,
+///   so the next snapshot can update it live.
+pub fn open_in_gridcraft(t: &Target, mode: Mode) -> Result<String, String> {
+    if let Mode::Live { doc, .. } = mode {
+        live(t, "window.activate", json!({ "doc": doc }))?;
+        let _ = live(t, "sheet.activate", json!({ "sheet": "Start" }));
+        return Ok("It's open in GridCraft.".into());
+    }
+    if token_file(t.port).is_file() {
+        let path = t.workbook.display().to_string();
+        if live(t, "file.open", json!({ "path": path })).is_ok() {
+            return Ok("Opened it in GridCraft.".into());
+        }
+    }
+    let exe = t
+        .cli
+        .parent()
+        .map(|d| d.join("gridcraft.exe"))
+        .filter(|p| p.is_file())
+        .ok_or_else(|| format!("Can't find gridcraft.exe next to {}.", t.cli.display()))?;
+    Command::new(&exe)
+        .arg(&t.workbook)
+        .arg("--control")
+        .arg(t.port.to_string())
+        .spawn()
+        .map_err(|e| format!("Couldn't start GridCraft: {e}"))?;
+    Ok("Opening it in GridCraft.".into())
+}
+
 /// After a failed live update, try to lock the three data sheets again (best effort).
 fn relock_live(t: &Target, doc: u64) {
     for sheet in ["Quotes", "SnapHistory", "SnapDetail"] {

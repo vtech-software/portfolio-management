@@ -40,6 +40,9 @@ pub struct Config {
     pub finance_password: String,
     /// GridCraft's control port, used to update the workbook while it's open (0 = 7979).
     pub gridcraft_port: u16,
+    /// false (the default) = after a successful send, open the workbook in GridCraft and
+    /// close Portfolio Management; true = stay open.
+    pub finance_stay_open: bool,
 }
 
 const FILE_NAME: &str = "portfolio_management_config.json";

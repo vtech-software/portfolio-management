@@ -81,6 +81,12 @@ Each send:
 - rewrites the workbook's **Quotes** sheet with every holding that has a price and a quantity,
 - adds one row to **SnapHistory** (totals) and one row per holding to **SnapDetail**.
 
+After a successful send, the workbook opens in GridCraft and Portfolio Management closes itself
+(if GridCraft isn't running yet, it's started with the workbook and `--control 7979`, so the next send
+updates it live). To stay in Portfolio Management instead, untick **After a successful send, open the
+workbook in GridCraft and close Portfolio Management** on the Settings tab. If a send fails, the app
+stays open so you can read the message.
+
 Results appear under the buttons and in the **Log**. The workbook layout this version writes is
 *Layout Version 1* (see `templates\Personal-Finance\Docs\Workbook-Link-Spec.md`); if the workbook
 reports a different version, nothing is changed.
