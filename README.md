@@ -97,6 +97,7 @@ reports a different version, nothing is changed.
 - `src/api.rs`: the calls to Alpha Vantage and CoinGecko, and number formatting
 - `src/config.rs`: saving and loading your lists and keys
 - `src/finance_link.rs`: the optional Personal Finance workbook link (snapshots via GridCraft)
+- `src/headless.rs`: the `--update` mode (no window) that writes the status snapshot for Jarvis
 
 ## Sharing the app with someone else
 
@@ -124,3 +125,26 @@ Your keys, lists and holdings stay on your computer in `%APPDATA%\PortfolioManag
 - `assets/logo.png` is the V-tech Software logo in the About box on the Settings tab (the same file Copy/Backup Manager uses).
 - To use your own logo, replace both files (a square image, 256 x 256 pixels works best) and rebuild.
 - If Windows Explorer still shows the old icon after a rebuild, that's its icon cache; renaming or moving the .exe makes it refresh.
+
+## Update-only mode (for Jarvis or Task Scheduler)
+
+```
+portfolio-management.exe --update
+portfolio-management.exe --update --out C:\vtech-software\shared\status\portfolio.json
+portfolio-management.exe --update --no-stocks      crypto only (fast)
+portfolio-management.exe --update --no-crypto      stocks only
+```
+
+No window opens. The program fetches prices for the symbols you **hold** (Shares / Quantity above 0),
+writes a status snapshot and exits:
+
+- The snapshot goes to `%APPDATA%\PortfolioManagement\status\portfolio.json`, plus the `--out` file.
+  It has the totals (all, stocks, crypto: value, gain, today's change), the biggest gainer and loser
+  today, and every holding.
+- Stocks still wait about 13 seconds between symbols (free Alpha Vantage limit), so 5 held stocks take
+  about a minute. Each stock is one of your 25 requests a day.
+- If a price can't be fetched (limit reached, network problem), the price from the previous snapshot is
+  used and marked `"stale": true`; stale prices count toward the value but not toward today's change.
+- It never changes your settings, so it's safe to run while the app is open.
+- A one-line JSON summary is printed, and each run is logged to `%APPDATA%\PortfolioManagement\update.log`.
+- Exit codes: 0 everything updated, 1 some prices are stale or missing, 2 nothing could be fetched.

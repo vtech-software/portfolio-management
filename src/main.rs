@@ -4,6 +4,7 @@
 mod api;
 mod config;
 mod finance_link;
+mod headless;
 mod import;
 
 use api::{CryptoRow, StockError, StockRow};
@@ -94,6 +95,10 @@ struct App {
 }
 
 fn main() -> eframe::Result<()> {
+    // "--update": fetch prices, write the status snapshot and exit, with no window (for Jarvis).
+    if headless::wants_headless() {
+        std::process::exit(headless::run());
+    }
     // Reopen at the last window size the user left it at.
     let saved = Config::load();
     let size = if saved.window_w >= 300.0 && saved.window_h >= 200.0 {
