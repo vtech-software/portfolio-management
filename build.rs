@@ -14,7 +14,7 @@ fn main() {
         res.set("CompanyName", "V-tech Software LLC");
         res.set(
             "LegalCopyright",
-            "© 2026 V-tech Software LLC. All rights reserved.",
+            "© 2026 V-tech Software LLC. Licensed under the MIT License.",
         );
         res.set("OriginalFilename", "portfolio-management.exe");
         // Don't fail the whole build if the Windows resource tool is missing;

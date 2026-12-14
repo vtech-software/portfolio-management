@@ -75,7 +75,7 @@ Your keys, lists and holdings stay on your computer in `%APPDATA%\PortfolioManag
 - The window title and the notice on the Settings tab come from `APP_NAME`, `COPYRIGHT_OWNER` and `COPYRIGHT_YEAR` near the top of `src/main.rs`. The owner is set in `COPYRIGHT_OWNER` (V-tech Software LLC).
 - The version shown on the Settings tab comes from `version` in `Cargo.toml`.
 - The built file is `portfolio-management.exe`. You can rename the file to `Portfolio Management.exe` before sharing it; the name of the file doesn't matter to Windows.
-- `LICENSE.txt` states the terms people may use the program under. Send it along with the .exe.
+- `LICENSE.txt` is the MIT License: anyone may use, copy, change and share the program. Send it along with the .exe.
 
 ## Icon
 
