@@ -1558,7 +1558,7 @@ impl App {
                         );
                         ui.label(
                             egui::RichText::new(format!(
-                                "© {COPYRIGHT_YEAR} {COPYRIGHT_OWNER}. All rights reserved."
+                                "© {COPYRIGHT_YEAR} {COPYRIGHT_OWNER}. Licensed under the MIT License."
                             ))
                             .color(muted),
                         );
